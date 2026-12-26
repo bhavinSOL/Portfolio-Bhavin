@@ -100,8 +100,8 @@ try {
       trees = [];
     scene.traverse((o) => {
       if (!o.isInstancedMesh || !['stone', 'trunk', 'culm', 'vine'].includes(o.name)) return;
-      const a = o.instanceMatrix.array;
-      for (let i = 0; i < o.count; i++) {
+      const a = o.userData.placements ?? o.instanceMatrix.array;
+      for (let i = 0; i < a.length / 16; i++) {
         const m = a.subarray(i * 16, i * 16 + 16);
         const x = m[12],
           y = m[13],

@@ -15,6 +15,22 @@ const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   page.setDefaultTimeout(120000);
+  const linkedin = 'https://www.linkedin.com/in/bhavin-parmar-2b7a362b0';
+  const trackTabs = async (tab) => {
+    const opened = [];
+    await tab.context().route('https://www.linkedin.com/**', (route) => {
+      opened.push(route.request().url());
+      return route.fulfill({ contentType: 'text/html', body: '<title>Local test</title>' });
+    });
+    tab.context().on('page', (child) =>
+      child
+        .waitForLoadState()
+        .then(() => child.close())
+        .catch(() => {}),
+    );
+    return opened;
+  };
+  const opened = await trackTabs(page);
   page.on('pageerror', (e) => {
     errors.push(e.message);
     console.error(e.stack);
@@ -65,7 +81,7 @@ try {
   await page.keyboard.press('m');
   await page.keyboard.down('w');
   try {
-    await page.locator('.interact').waitFor({ timeout: 100000 });
+    await page.locator('.interact').getByText('The Overgrown Gate').waitFor({ timeout: 100000 });
   } finally {
     await page.keyboard.up('w');
   }
@@ -90,6 +106,7 @@ try {
   await page.getByRole('button', { name: 'Return to title' }).click();
   await page.waitForTimeout(1200);
   await page.getByRole('button', { name: 'Enter the world' }).waitFor();
+  assert.deepEqual(opened, process.env.WALK_TRAIL === '1' ? [linkedin] : []);
   await page.close();
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },
@@ -102,6 +119,7 @@ try {
       return kind === 'webgl2' ? null : get.call(this, kind, ...args);
     };
   });
+  const fallbackTabs = await trackTabs(mobile);
   await mobile.goto(base);
   await mobile.getByRole('button', { name: 'Enter the world' }).waitFor();
   assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -110,8 +128,23 @@ try {
     if (i) await mobile.getByRole('button', { name: 'Next trail' }).click();
     await mobile.getByRole('button', { name: 'Explore relic' }).click();
     await mobile.getByText(i + 1 + ' of 6 discovered').waitFor();
+    if (i === 4) {
+      const pdf = mobile.getByRole('link', { name: /Open résumé/ });
+      assert.equal(await pdf.getAttribute('target'), '_blank');
+      const file = await mobile.request.get(new URL(await pdf.getAttribute('href'), base).href);
+      assert.equal((await file.body()).subarray(0, 5).toString(), '%PDF-');
+    }
+    if (i === 5) assert.equal(await mobile.locator('.contact-link[target="_blank"]').count(), 5);
     await mobile.getByRole('button', { name: 'Continue exploring' }).click();
   }
+  await mobile.getByRole('button', { name: /Open the cartographer/ }).click();
+  await mobile.getByRole('button', { name: 'Return to trail' }).click();
+  assert.deepEqual(fallbackTabs, []);
+  await mobile.getByRole('button', { name: /Follow the map/ }).click();
+  await mobile.getByRole('heading', { name: 'The Heart of the Sun' }).waitFor();
+  assert.equal(await mobile.locator('.reward-link').getAttribute('href'), linkedin);
+  await mobile.waitForTimeout(650);
+  assert.deepEqual(fallbackTabs, [linkedin]);
   await mobile.reload();
   assert.equal(
     await mobile.evaluate(

@@ -2,7 +2,7 @@
 
 A third-person adventure portfolio in a procedurally built jungle. Enter through the title screen, follow the earth trails and approach the golden relics. Press **E** to open an archive. Discoveries and settings are saved in the current browser.
 
-[Title](previews/title.jpg) | [Explorer](previews/explorer.png) | [River at noon](previews/river.png) | [River at night](previews/night.png) | [Completed map, contains spoilers](previews/completed-map.png)
+[Title](previews/title.jpg) | [Explorer](previews/explorer.png) | [Mistfall at noon](previews/mistfall-day.png) | [Mistfall at night](previews/mistfall-night.png) | [River crossing](previews/river.png) | [Completed map, contains spoilers](previews/completed-map.png)
 
 ## Run locally
 
@@ -17,21 +17,25 @@ Open [the local game](http://127.0.0.1:5174/). For deployment at the root of a w
 
 ## Edit the portfolio
 
-[src/config/expedition.ts](src/config/expedition.ts) contains the profile, records, physical locations and provisional assignments. Change `previewAssignments` to move any portfolio section to a different landmark. Each record supports an optional link and action label. Add Bhavin’s verified employment history, résumé, contact information and additional projects here.
+[src/config/expedition.ts](src/config/expedition.ts) holds the portfolio, project descriptions, career history, contact links and landmark assignments. The résumé archive serves [the supplied PDF](public/Bhavin_Parmar.pdf) directly. Both the PDF and the contact section include a personal phone number and email address. They will be public if this build is published.
+
+Trail icons draw from the same contact list. Each group of five markers contains one of each contact method, shuffled at page load. Approach an icon and press **E** or tap it to inspect the contact card. Web links open in a new tab. Email and phone links use device handlers. The first time the player opens the final treasure, the game requests a LinkedIn tab during the interaction. The victory screen has a direct link if the browser blocks that request.
 
 ## Play
 
 | Input | Action |
 | --- | --- |
-| W A S D | Move |
+| W A S D | Move or swim |
 | Mouse | Look around |
 | Space | Jump |
-| Shift | Sprint |
+| Shift | Sprint or swim faster |
 | E | Read a nearby relic or open a chest |
 | M | Open or close the checkpoint map |
 | Escape | Pause or close a panel |
 | Left and right arrows | Turn |
 | Up and down arrows | Walk forward and backward |
+
+Use the same directional controls on land and in water. The explorer wades near shore, then swims in deeper water. Release movement to tread water and drift with the current.
 
 With mouse capture disabled, drag the scene to look around. Touch devices have movement and jump buttons, drag-to-look and tappable relic prompts. The field guide includes controls and a discovery journal. Settings also provide a lightweight trail map with access to all six records. The map opens automatically if WebGL 2 is unavailable.
 
@@ -85,7 +89,7 @@ Medium and higher enable soft shadows and nearby planar water reflections on com
 The game loads the prepared assets from [public/models](public/models). These files already contain the textures and animations they need. No external asset host is required while playing.
 
 - The player uses Adobe Mixamo's Remy, sourced as [Remy.glb](https://huggingface.co/datasets/tanish434/Mixamo-Animations-Characters/tree/main/character_refined_glb) and adapted for use in this game. The character remains subject to [Adobe Mixamo terms](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html). Distribute it as part of the game. The model is not a CC0 asset.
-- [Quaternius and KinemIQ](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0) supplied the CC0 animation library. The game uses Idle relaxed, Walk forwards, Run jog forwards, Jump take off, Jump in the air and Jump landing. The [animation build script](scripts/retarget.mjs) converts bind poses, bakes joint rotations and removes travel from the source clips. Rapier controls actual movement.
+- [Quaternius and KinemIQ](https://github.com/Kinemiq/free-game-animations/releases/tag/v1.0) supplied the CC0 animation library. The game uses Idle relaxed, Walk forwards, Run jog forwards, Jump take off, Jump in the air and Jump landing. The [animation build script](scripts/retarget.mjs) converts bind poses, bakes joint rotations and removes travel from the source clips. Rapier controls actual movement. [Swimming and treading](src/game/swimming.ts) use original keyframes generated from the explorer’s bind pose.
 - The [Grab3D trekking pack](https://grab3d.com/models/props/hiking-backpack/) is CC0. The [gear build script](scripts/pack-gear.mjs) optimizes its maps. A runtime material adjustment gives it a muted canvas finish.
 - Poly Haven [CC0 assets](https://polyhaven.com/license) include [Island Tree 01](https://polyhaven.com/a/island_tree_01), [Island Tree 02](https://polyhaven.com/a/island_tree_02), [Pachira Aquatica 01](https://polyhaven.com/a/pachira_aquatica_01), [Fern 02](https://polyhaven.com/a/fern_02), [Rock Moss Set 01](https://polyhaven.com/a/rock_moss_set_01), [Rock Moss Set 02](https://polyhaven.com/a/rock_moss_set_02), [Forest Ground 04](https://polyhaven.com/a/forest_ground_04) and [Forest Leaves 03](https://polyhaven.com/a/forest_leaves_03). The [forest build script](scripts/pack-forest.mjs) simplifies meshes, preserves whole leaves at reduced densities, adds foliage opacity masks and encodes the two detail levels in a shared compressed glTF bundle.
 
@@ -93,6 +97,14 @@ The optional offline build scripts read the local, ignored .asset-source folder.
 
 ## Visibility and motion testing
 
-The renderer keeps local meshes resident and selects instance lists in 16 metre cells. Whole trees change detail together with a two metre margin to prevent rapid switching. Terrain tiles use shared vertices and separate bounds. The camera rejects out-of-view chunks, and a terrain height test hides small objects behind ridges. Graphics quality changes the distance at which the canopy blends into the mist.
+The renderer keeps local meshes resident and selects instance lists in 16 metre cells. Whole trees switch between two mesh levels and a distant pair of textured planes. A margin at the switch distance prevents rapid changes as the camera moves. Small plants switch earlier. The camera rejects out-of-view chunks, and a terrain height test hides small objects behind ridges. Graphics quality controls the distance at which the canopy blends into the mist.
 
-Run node tests/motion.mjs on the Vite server using the same browser settings as the smoke test. This check records visible mesh counts and submitted triangles, checks all six motion states, tests the jump height, and fails if movement triggers more model or texture requests.
+The terrain uses a single draw call with shared vertices and a list of visible triangles. Ground within 16 metres of the camera stays in the list in every direction. The physics controller samples the same terrain even when distant patches are outside the view.
+
+The prepared files include distant tree and plant views made by [bake-groves.mjs](scripts/bake-groves.mjs) and reduced triangle lists for the animated explorer made by [character-lod.mjs](scripts/character-lod.mjs). Close views retain the full character mesh.
+
+Run `node tests/motion.mjs` on the Vite server using the same browser settings as the smoke test. This check records visible mesh counts and submitted triangles, checks all six motion states, tests jump height and fails if movement triggers more model or texture requests.
+
+Run `node tests/river-profile.mjs` on the Vite server to measure three river views at a 1366 by 601 viewport. The test records the internal resolution, frame rate, 95th percentile frame time, draw calls and triangle counts. It also checks the ground index buffer at 280 camera positions. The default preset is Low. Set `TIER=High` to test High or `COST=1` to profile individual scene layers. Screenshots are written to the system temporary directory.
+
+Run `node tests/swimming.mjs` against the development server to check touch and proximity contact prompts, bridge traversal state, swim stroke range, buoyancy and transitions at both banks. The smoke tests intercept LinkedIn requests and verify the intended destination locally.
