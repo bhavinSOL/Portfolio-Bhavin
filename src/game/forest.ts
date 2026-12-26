@@ -50,8 +50,9 @@ export function frondGeometry(tile: number) {
     indices: number[] = [];
   const left = (tile % 2) * 0.5,
     bottom = tile < 2 ? 0.5 : 0;
-  for (let row = 0; row <= 8; row++) {
-    const t = row / 8;
+  const rows = tile === 3 ? 3 : tile === 1 ? 5 : 8;
+  for (let row = 0; row <= rows; row++) {
+    const t = row / rows;
     for (let side = -1; side <= 1; side++) {
       positions.push(
         side * 0.32,
@@ -60,7 +61,7 @@ export function frondGeometry(tile: number) {
       );
       uv.push(left + 0.006 + (side + 1) * 0.244, bottom + 0.006 + t * 0.488);
     }
-    if (row < 8) {
+    if (row < rows) {
       const n = row * 3;
       indices.push(n, n + 3, n + 1, n + 1, n + 3, n + 4, n + 1, n + 4, n + 2, n + 2, n + 4, n + 5);
     }

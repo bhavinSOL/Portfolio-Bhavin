@@ -22,18 +22,15 @@ void main(){
   gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
 }`;
 const fragment = `
-uniform float t,live,sunlightLevel;uniform vec3 toSun; uniform sampler2D tDiffuse,basin;
+uniform float t,live,sunlightLevel;uniform vec3 toSun; uniform sampler2D tDiffuse,basin,waveMap; uniform vec3 mistTint;uniform float reach;
 varying vec4 mirrorUV; varying vec3 point; varying vec2 channel; varying float disturbance;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-float ripples(vec2 p){
- vec2 flow=p*vec2(1.8,2.9)+vec2(t*.08,t*.84);
- return noise(flow)*.8+noise(flow*2.41+vec2(t*.24,-t*.36))*.29+noise(flow*5.2)*.09;
-}
 void main(){
-  vec2 q=point.xz;float r=ripples(q);
-  vec3 micro=vec3((r-ripples(q+vec2(.042,0)))*.7,1.,(r-ripples(q+vec2(0,.042)))*.7);
+  vec2 q=point.xz;
+  vec3 wave=texture2D(waveMap,q*vec2(.123,.197)+vec2(t*.009,t*.056)).rgb;
+  vec3 swell=texture2D(waveMap,q.yx*vec2(.117,.094)+vec2(t*.035,-t*.017)).rgb;
+  float r=.85*wave.b+.27*swell.b;
+  vec2 slope=(wave.rg-.5)*.37+(swell.gr-.5)*.16;
+  vec3 micro=vec3(slope.x,1.,slope.y);
   vec3 geom=normalize(cross(dFdx(point),dFdy(point)));if(geom.y<0.)geom=-geom;
   vec3 n=normalize(geom+vec3(micro.x,0.,micro.z)); vec3 eye=normalize(cameraPosition-point),rd=reflect(-eye,n);
   float fres=.025+.88*pow(1.-clamp(dot(eye,n),0.,1.),4.);
@@ -47,10 +44,50 @@ void main(){
   float foam=smoothstep(.045,.12,abs(disturbance))*.54+smoothstep(.93,1.,abs(channel.x*2.-1.))*r*.24;
   vec3 c=mix(liquid*sunlightLevel,refl,clamp(.16+fres,0.,.95))+sunlight*sunlightLevel*vec3(1.8,1.54,1.1);
   gl_FragColor=vec4(mix(c,vec3(.69,.83,.76)*sunlightLevel,clamp(foam,0.,.6)),clamp(.25+depth*.42+fres*.5,.22,.96));
+  float fog=smoothstep(4.,reach,length(cameraPosition-point));
+  gl_FragColor.rgb=mix(gl_FragColor.rgb,mistTint,fog);
+  gl_FragColor.a*=1.-smoothstep(reach*.7,reach,length(cameraPosition-point));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
+// Pre-filter water slopes so the broad river costs two texture samples
+// per pixel. Local wakes still deform the surface in the physics mesh.
+function waveTexture() {
+  const size = 256,
+    data = new Uint8Array(size * size * 4),
+    rng = random(628);
+  const h = new Float32Array(size * size);
+  for (const n of [12, 24, 48, 96]) {
+    const samples = Float32Array.from({ length: n * n }, rng);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const i = Math.floor((x * n) / size),
+          j = Math.floor((y * n) / size);
+        const u = T.MathUtils.smoothstep((x * n) / size - i, 0, 1),
+          v = T.MathUtils.smoothstep((y * n) / size - j, 0, 1);
+        const row = (k: number) => samples[k * n + i] * (1 - u) + samples[k * n + ((i + 1) % n)] * u;
+        h[y * size + x] += ((row(j) * (1 - v) + row((j + 1) % n) * v) * 6.4) / n;
+      }
+  }
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x,
+        at = (a: number, b: number) => h[((b + size) % size) * size + ((a + size) % size)];
+      const encode = (s: number) => T.MathUtils.clamp(128 + s * 990, 0, 255);
+      data.set(
+        [encode(at(x - 1, y) - at(x + 1, y)), encode(at(x, y - 1) - at(x, y + 1)), 255 * h[i], 255],
+        4 * i,
+      );
+    }
+  const texture = new T.DataTexture(data, size, size);
+  texture.wrapS = texture.wrapT = T.RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = T.LinearMipmapLinearFilter;
+  texture.magFilter = T.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
 function Driftwood({ river, bark }: { river: RiverSimulation; bark: T.Texture }) {
   const body = useRef<RapierRigidBody>(null),
     session = useGame((s) => s.session);
@@ -191,6 +228,9 @@ export function River({
       name: 'Rainforest river',
       uniforms: {
         color: { value: new T.Color() },
+        waveMap: { value: null },
+        mistTint: { value: new T.Color() },
+        reach: { value: 60 },
         textureMatrix: { value: new T.Matrix4() },
         tDiffuse: { value: null },
         basin: { value: null },
@@ -216,11 +256,31 @@ export function River({
     mirror.renderOrder = 2;
     const mat = mirror.material as T.ShaderMaterial;
     mat.transparent = true;
+    mat.forceSinglePass = true;
+    mat.uniforms.waveMap.value = waveTexture();
+    mat.uniforms.reach.value = quality === 'Low' ? 51 : quality === 'Medium' ? 62 : 74;
+    mirror.frustumCulled = false;
+    (p as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
     mat.depthWrite = false;
     mat.side = T.DoubleSide;
     mat.uniforms.basin.value = basin;
     const draw = mirror.onBeforeRender.bind(mirror);
     let frame = 0;
+    const frustum = new T.Frustum(),
+      matrix = new T.Matrix4(),
+      box = new T.Box3();
+    function riverInView(cam: T.Camera) {
+      frustum.setFromProjectionMatrix(
+        matrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
+      );
+      for (let z = cam.position.z - 80; z < cam.position.z + 80; z += 10) {
+        const x = riverX(z + 5);
+        box.min.set(x - 6.5, riverLevel - 0.6, z);
+        box.max.set(x + 6.5, riverLevel + 0.6, z + 10);
+        if (frustum.intersectsBox(box)) return true;
+      }
+      return false;
+    }
     mirror.onBeforeRender = (...args) => {
       if (args[1].overrideMaterial) return;
       const cam = args[2],
@@ -228,14 +288,17 @@ export function River({
           quality !== 'Low' &&
           gl.extensions.has('EXT_color_buffer_float') &&
           cam.position.y > riverLevel &&
-          Math.abs(cam.position.x - riverX(cam.position.z)) < 30;
+          Math.abs(cam.position.x - riverX(cam.position.z)) < 30 &&
+          riverInView(cam);
       mat.uniforms.live.value = available ? 1 : 0;
+      if (!available) frame = 0;
       if (available && frame++ % (quality === 'Ultra' ? 1 : 3) === 0) draw(...args);
     };
     return mirror;
   }, [simulation, quality, basin, gl]);
   useEffect(
     () => () => {
+      (water.material as T.ShaderMaterial).uniforms.waveMap.value.dispose();
       water.geometry.dispose();
       water.dispose();
     },
@@ -244,15 +307,28 @@ export function River({
   useBeforePhysicsStep(() => {
     if (useGame.getState().screen === 'play') simulation.advance(1 / 60);
   });
-  useFrame(({ clock }) => {
+  useFrame(({ clock, scene, camera }) => {
     const values = (water.material as T.ShaderMaterial).uniforms,
       { light, angle, height } = sunAt(useGame.getState().daylight);
     values.t.value = clock.elapsedTime;
+    values.mistTint.value.copy(scene.fog!.color);
+    const reach = values.reach.value + 4,
+      z = camera.position.z,
+      offset = simulation.length / 2;
+    const first = Math.max(0, Math.floor((z + offset - reach) / simulation.dz));
+    const last = Math.min(simulation.rows - 1, Math.ceil((z + offset + reach) / simulation.dz));
+    const stride = (simulation.columns - 1) * 6;
+    water.geometry.setDrawRange(first * stride, (last - first) * stride);
     values.sunlightLevel.value = 0.095 + 0.905 * light;
     values.toSun.value.set(Math.cos(angle), height, -0.46);
     if (water.userData.revision === simulation.revision) return;
     const p = water.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setZ(i, simulation.height[i]);
+    const start = first * simulation.columns,
+      end = (last + 1) * simulation.columns;
+    const pos = p as T.BufferAttribute;
+    for (let i = start; i < end; i++) pos.array[3 * i + 2] = simulation.height[i];
+    pos.clearUpdateRanges();
+    pos.addUpdateRange(3 * start, 3 * (end - start));
     p.needsUpdate = true;
     water.userData.revision = simulation.revision;
   });

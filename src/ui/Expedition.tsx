@@ -22,13 +22,28 @@ import {
   Diamond,
   Footprints,
   ArrowUp,
+  Linkedin,
+  Github,
+  Globe,
+  Phone,
+  Mail,
+  ExternalLink,
 } from 'lucide-react';
-import { entries, previewAssignments, profile, zones } from '../config/expedition';
+import { contactTrail, markerButtons } from '../config/contactTrail';
+import {
+  contacts,
+  channels,
+  type Channel,
+  entries,
+  previewAssignments,
+  profile,
+  zones,
+} from '../config/expedition';
 import { Mission } from './TrailMap';
 import { input, pause, resume, useGame, openMap, type Quality } from '../store';
 import { activateAudio, chime, hasScore } from '../game/audio';
 const controls = [
-  ['W A S D', 'Move'],
+  ['WASD', 'Move / swim'],
   ['Mouse', 'Look around'],
   ['Space', 'Jump'],
   ['Shift', 'Sprint'],
@@ -309,8 +324,8 @@ export function Guide() {
             ))}
           </div>
           <p className="hint">
-            Use the arrow keys or drag to look around when the mouse is free. Touch controls appear on
-            mobile.
+            Move in deep water to swim. Stop to tread water. Tap a trail icon or approach it and press E
+            to see a contact link. Drag to look around when the mouse is free.
           </p>
         </>
       ) : (
@@ -487,6 +502,59 @@ export function PauseMenu() {
     </Overlay>
   );
 }
+const symbols = { linkedin: Linkedin, github: Github, portfolio: Globe, phone: Phone, email: Mail };
+function ContactLink({ channel }: { channel: Channel }) {
+  const item = contacts[channel],
+    Icon = symbols[channel];
+  return (
+    <a href={item.href} target="_blank" rel="noopener noreferrer" className="menu-row contact-link">
+      <Icon />
+      <span>
+        {item.action}
+        <small>{item.value}</small>
+      </span>
+      <ExternalLink />
+    </a>
+  );
+}
+export function ContactCard() {
+  const channel = useGame((s) => s.contact);
+  if (!channel) return null;
+  const item = contacts[channel];
+  return (
+    <Overlay title={item.label} kicker={profile.name} close={resume}>
+      <ContactLink channel={channel} />
+      <p className="hint">
+        {item.href.startsWith('https:')
+          ? 'Opens in a new tab.'
+          : 'Opens your device’s ' + (channel === 'phone' ? 'phone' : 'email') + ' app.'}
+      </p>
+      <button className="gold-button" onClick={resume}>
+        Continue exploring <ArrowRight size={15} />
+      </button>
+    </Overlay>
+  );
+}
+function ContactMarkers() {
+  const inspect = useGame((s) => s.inspect);
+  return contactTrail.map(({ channel }, i) => {
+    const Icon = symbols[channel];
+    return (
+      <button
+        key={i}
+        className="contact-marker"
+        aria-label={'Show ' + contacts[channel].label + ' details'}
+        ref={(node) => {
+          if (node) markerButtons.set(i, node);
+          else markerButtons.delete(i);
+        }}
+        onClick={() => inspect(channel)}
+      >
+        <Icon size={20} strokeWidth={2} />
+      </button>
+    );
+  });
+}
 export function Entry() {
   const { near, found } = useGame();
   if (!near) return null;
@@ -500,10 +568,18 @@ export function Entry() {
       <p>{record.body}</p>
       <p className="record-detail">{record.detail}</p>
       {record.link && (
-        <a href={record.link} className="menu-row">
+        <a
+          href={record.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="menu-row contact-link"
+        >
+          <ExternalLink />
           {record.action}
         </a>
       )}
+      {previewAssignments[near.id] === 'contact' &&
+        channels.map((channel) => <ContactLink key={channel} channel={channel} />)}
       <div className="record-progress">
         <Diamonds count={found.length} />
         {found.length} of 6 discovered
@@ -516,7 +592,7 @@ export function Entry() {
   );
 }
 export function Hud() {
-  const { target, region, found, prefs, frames, interact } = useGame(),
+  const { target, contact, region, found, prefs, frames, interact } = useGame(),
     [showHelp, help] = useState(true);
   useEffect(() => {
     const id = setTimeout(() => help(false), 14000);
@@ -542,7 +618,18 @@ export function Hud() {
           <Pause size={17} />
         </button>
       </div>
+      <ContactMarkers />
       <Mission />
+      {!target && contact && (
+        <button className="interact contact-prompt" onClick={interact}>
+          <small>
+            {contacts[contact].label} · {profile.name}
+          </small>
+          <span>
+            <kbd>E</kbd> View contact
+          </span>
+        </button>
+      )}
       {target && (
         <button
           className="interact"
@@ -556,6 +643,7 @@ export function Hud() {
             Press <kbd>E</kbd> to{' '}
             {target.form === 'chest' || target.form === 'treasure' ? 'Open' : 'Explore'}
           </span>
+          {target.form === 'treasure' && <small>Opens LinkedIn in a new tab</small>}
         </button>
       )}
       <div className="hud-bottom">
@@ -651,7 +739,7 @@ export function Atlas() {
           {won
             ? 'View the sunstone'
             : hasMap
-              ? 'Follow the map to the sanctuary'
+              ? 'Follow the map to the sanctuary · Opens LinkedIn ↗'
               : 'Open the cartographer’s chest'}
         </button>
       )}

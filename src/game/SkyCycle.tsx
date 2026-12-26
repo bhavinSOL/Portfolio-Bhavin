@@ -49,7 +49,7 @@ void main(){
 }`;
 // Integrate a low, wind-driven mist volume along the view ray up to the opaque
 // surface. Every step uses world coordinates so the banks stay fixed as we turn.
-const mist = `
+const vertexMist = `
 #ifdef USE_FOG
  vec3 lineOfSight = mistPoint - cameraPosition;
  float rayLen = min(length(lineOfSight),115.);
@@ -60,9 +60,48 @@ const mist = `
    float wisps=.58+.24*sin(dot(p.xz,vec2(.18,.063))+mistTime*.047)+.18*sin(.21*p.z-.3*p.y+mistTime*.065);
    density+=layer*wisps;
  }
- float opacity=1.-exp(-rayLen*(.002+density*.0038)-.000115*rayLen*rayLen);
- gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,opacity);
+ mistOpacity=1.-exp(-rayLen*(.002+density*.0038)-.000115*rayLen*rayLen);
+#endif
+`;
+const mist = `
+#ifdef USE_FOG
+ vec3 lineOfSight=mistPoint-cameraPosition;
+ float rayLen=length(lineOfSight);
+ gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,mistOpacity);
  if(rayLen>mistLimit*.54)gl_FragColor.rgb=mix(gl_FragColor.rgb,basinRadiance(normalize(lineOfSight)),smoothstep(mistLimit*.54,mistLimit,rayLen));
+#endif
+`;
+// The foliage cards have no specular or normal map. On hardware without
+// shadows, interpolate their two-sided diffuse light across each leaf.
+const leafLight = `
+#ifndef USE_SHADOWMAP
+#include <lights_pars_begin>
+varying vec3 litFront;
+varying vec3 litBack;
+vec3 leafIrradiance(vec3 n,vec3 pos){
+ vec3 e=ambientLightColor;
+ #if NUM_HEMI_LIGHTS > 0
+  e+=getHemisphereLightIrradiance(hemisphereLights[0],n);
+ #endif
+ #if NUM_DIR_LIGHTS > 0
+  for(int i=0;i<NUM_DIR_LIGHTS;i++){
+    float ndl=dot(n,directionalLights[i].direction);
+    e+=directionalLights[i].color*(max(ndl,0.)+max(-ndl,0.)*.105);
+  }
+ #endif
+ #if NUM_POINT_LIGHTS > 0
+  IncidentLight lamp;
+  getPointLightInfo(pointLights[0],pos,lamp);
+  e+=lamp.color*max(dot(n,lamp.direction),0.);
+ #endif
+ return e*RECIPROCAL_PI;
+}
+#endif
+`;
+const applyLeafLight = `
+#ifndef USE_SHADOWMAP
+ litFront=leafIrradiance(normalize(transformedNormal),mvPosition.xyz);
+ litBack=leafIrradiance(-normalize(transformedNormal),mvPosition.xyz);
 #endif
 `;
 export function SkyCycle({ basin }: { basin: T.Texture }) {
@@ -87,6 +126,20 @@ export function SkyCycle({ basin }: { basin: T.Texture }) {
     }),
     [basin],
   );
+  // Share one set of live uniform references with the atmospheric shaders.
+  const skyMaterial = useMemo(
+    () =>
+      new T.ShaderMaterial({
+        uniforms: params,
+        vertexShader: skyVertex,
+        fragmentShader: skyFragment,
+        depthWrite: false,
+        fog: false,
+        side: T.BackSide,
+      }),
+    [params],
+  );
+  useEffect(() => () => skyMaterial.dispose(), [skyMaterial]);
   const colors = useMemo(
     () =>
       ['#b6d1c7', '#263653', '#efaa72', '#fff0ce', '#f18951', '#e1f6ed', '#7394c9'].map(
@@ -114,12 +167,31 @@ export function SkyCycle({ basin }: { basin: T.Texture }) {
       m.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, params);
         shader.uniforms.foot = params.foot;
+        // Integrate the mist column at vertices, then interpolate the optical
+        // depth. This avoids rerunning the volume loop for every covered pixel.
         shader.vertexShader =
-          'varying vec3 mistPoint;\n' +
+          'varying vec3 mistPoint; varying float mistOpacity; uniform float mistTime;\n' +
           shader.vertexShader.replace(
             '#include <fog_vertex>',
-            '#include <fog_vertex>\nmistPoint=(modelMatrix*vec4(transformed,1.)).xyz;\n#ifdef USE_INSTANCING\nmistPoint=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;\n#endif',
+            '#include <fog_vertex>\nmistPoint=cameraPosition+mvPosition.xyz*mat3(viewMatrix);\n' +
+              vertexMist,
           );
+        if (m instanceof T.MeshLambertMaterial && m.alphaTest > 0) {
+          shader.vertexShader = shader.vertexShader
+            .replace('void main() {', leafLight + '\nvoid main() {')
+            .replace('#include <fog_vertex>', '#include <fog_vertex>\n' + applyLeafLight);
+          shader.fragmentShader =
+            '#ifndef USE_SHADOWMAP\nvarying vec3 litFront;varying vec3 litBack;\n#endif\n' +
+            shader.fragmentShader
+              .replace(
+                '#include <lights_lambert_fragment>',
+                '#ifdef USE_SHADOWMAP\n#include <lights_lambert_fragment>',
+              )
+              .replace(
+                '#include <lights_fragment_end>',
+                '#include <lights_fragment_end>\n#else\nreflectedLight.directDiffuse=diffuseColor.rgb*(gl_FrontFacing?litFront:litBack);\n#endif',
+              );
+        }
         if (m.name === 'Trail canvas') {
           shader.fragmentShader = shader.fragmentShader.replace(
             '#include <map_fragment>',
@@ -160,7 +232,7 @@ export function SkyCycle({ basin }: { basin: T.Texture }) {
           );
         shader.fragmentShader =
           skyRadiance +
-          '\nuniform vec3 foot;uniform float mistTime,mistLimit;varying vec3 mistPoint;\n' +
+          '\nuniform vec3 foot;uniform float mistLimit;varying vec3 mistPoint;varying float mistOpacity;\n' +
           shader.fragmentShader
             .replace('#include <fog_fragment>', '')
             .replace('#include <tonemapping_fragment>', mist + '\n#include <tonemapping_fragment>');
@@ -203,16 +275,9 @@ export function SkyCycle({ basin }: { basin: T.Texture }) {
   return (
     <>
       <fogExp2 attach="fog" args={['#99b1ac', 0.014]} />
-      <mesh name="Basin sky" frustumCulled={false} renderOrder={-100}>
+      <mesh name="Basin sky" frustumCulled={false} renderOrder={100}>
         <sphereGeometry args={[1, 48, 24]} />
-        <shaderMaterial
-          side={T.BackSide}
-          uniforms={params}
-          vertexShader={skyVertex}
-          fragmentShader={skyFragment}
-          depthWrite={false}
-          fog={false}
-        />
+        <primitive object={skyMaterial} attach="material" />
       </mesh>
       <hemisphereLight ref={ambient} args={['#e1f6ed', '#778269', 1.3]} />
       <directionalLight

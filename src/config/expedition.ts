@@ -1,57 +1,89 @@
 export const profile = {
   name: 'Bhavin Parmar',
-  roles: ['Developer', 'Creator', 'Technology Explorer'],
+  roles: ['IT Engineer', 'Full Stack Developer', 'AI & Automation'],
   tagline: 'Every Journey Begins With Curiosity.',
 };
 
-// Editorial slots are intentionally independent of the physical world.
-// Add real credentials, an email address, project URLs and a résumé when available.
+export const contacts = {
+  linkedin: {
+    label: 'LinkedIn',
+    value: 'Bhavin Parmar',
+    href: 'https://www.linkedin.com/in/bhavin-parmar-2b7a362b0',
+    action: 'Open LinkedIn',
+  },
+  github: {
+    label: 'GitHub',
+    value: '@bhavinbvn',
+    href: 'https://github.com/bhavinbvn',
+    action: 'Open GitHub',
+  },
+  portfolio: {
+    label: 'Portfolio',
+    value: 'bhavinportfolio-virid.vercel.app',
+    href: 'https://bhavinportfolio-virid.vercel.app/',
+    action: 'Visit portfolio',
+  },
+  email: {
+    label: 'Email',
+    value: 'djbhavinparmar123@gmail.com',
+    href: 'mailto:djbhavinparmar123@gmail.com',
+    action: 'Write an email',
+  },
+  phone: { label: 'Phone', value: '+91 9313323656', href: 'tel:+919313323656', action: 'Call Bhavin' },
+};
+export type Channel = keyof typeof contacts;
+export const channels = Object.keys(contacts) as Channel[];
+
 export const entries = {
   about: {
     title: 'About me',
     heading: 'A world built on curiosity',
-    body: 'I’m Bhavin Parmar, a developer, creator and technology explorer. This interactive portfolio invites you to get to know me through exploration.',
-    detail: 'Continue along the trail to find the next archive.',
-    link: '',
-    action: '',
+    body: 'I’m Bhavin Parmar, an IT engineer and full stack developer based in Vadodara, Gujarat. I help teams keep their systems running and build software that automates everyday work.',
+    detail: 'I won Vadodara Hackathon 4.0 in 2023 and was runner-up at Ideathon in 2024.',
+    link: contacts.portfolio.href,
+    action: 'Visit my portfolio',
   },
   projects: {
     title: 'Projects',
-    heading: 'The Lost World',
-    body: 'A browser-based third-person adventure that turns a developer portfolio into a jungle expedition. Explore connected ruins, uncover records and keep a field journal.',
-    detail: 'React · TypeScript · Three.js · Rapier',
-    link: '',
-    action: '',
+    heading: 'Selected projects',
+    body: 'I built TShare for remote desktop access and screen sharing. My Skill Swap Platform uses React and Node.js to match people who want to exchange skills and manage their requests.',
+    detail:
+      'Agami AI helps factories plan for unexpected absences. My crop monitoring system uses ESP8266 sensors, detects plant diseases and recommends fertilizers.',
+    link: contacts.github.href,
+    action: 'Explore my GitHub',
   },
   experience: {
     title: 'Experience',
-    heading: 'Expedition log',
-    body: 'This archive is reserved for Bhavin’s professional timeline. Experience records will appear here as they are added.',
-    detail: 'Archive awaiting its first professional record.',
-    link: '',
-    action: '',
+    heading: 'My work in IT and AI',
+    body: 'At Banco Products (India) Ltd., I work as an IT Engineer on Microsoft 365, SharePoint, networking and Veeam backup and recovery. As CTO of Triobyte Technology, I lead software development.',
+    detail:
+      'During my AI Developer internship at Tata Motors, I used machine learning to forecast attendance and help teams plan staffing.',
+    link: contacts.linkedin.href,
+    action: 'View LinkedIn profile',
   },
   skills: {
     title: 'Skills',
-    heading: 'Inside the expedition',
-    body: 'This world brings together real-time 3D rendering, physics-based movement, responsive interfaces and procedural environment design.',
-    detail: 'Three.js · React Three Fiber · TypeScript · Zustand',
+    heading: 'My toolkit',
+    body: 'I build web apps with JavaScript, React, Node.js, Express and Flask. I use Python for machine learning and predictive analytics, and work with SQL, MongoDB, Firebase and Supabase.',
+    detail:
+      'For automation, I use Power Apps, Power Automate, n8n and AI agents. I also work with Java, C, REST APIs, Git and Figma.',
     link: '',
     action: '',
   },
   resume: {
     title: 'Résumé',
-    heading: 'The document archive',
-    body: 'This reading room holds the expedition’s résumé record. A verified résumé will be available here when Bhavin adds the document.',
-    detail: 'Document pending publication.',
-    link: '',
-    action: '',
+    heading: 'Education and résumé',
+    body: 'B.Tech in Information Technology at Parul University in Vadodara, Gujarat, from 2022 to 2026.',
+    detail:
+      'In 2022 I earned a certification in Developing Native Applications for Mobile Operating Systems.',
+    link: '/Bhavin_Parmar.pdf',
+    action: 'Open résumé (PDF)',
   },
   contact: {
     title: 'Contact',
-    heading: 'The final lookout',
-    body: 'You have reached the lookout above the jungle. Bhavin’s contact details will appear here when published.',
-    detail: 'Contact channel pending publication.',
+    heading: 'Get in touch',
+    body: 'Have a project in mind or a question about my work? Here’s how to reach me.',
+    detail: 'Vadodara, Gujarat, India',
     link: '',
     action: '',
   },
@@ -209,6 +241,17 @@ export function elevation(x: number, z: number) {
   ground += Math.max(0, riverLevel + 0.55 - ground) * shore;
   return riverLevel + (ground - riverLevel) * bank * bank * (3 - 2 * bank);
 }
+// The terrain never deforms. Sample each grid vertex once for movement,
+// foliage anchors, wildlife and the follow camera.
+const heightGrid = new Float32Array((segments + 1) ** 2);
+const gridStride = segments + 1;
+for (let row = 0; row <= segments; row++)
+  for (let col = 0; col <= segments; col++) {
+    heightGrid[row * gridStride + col] = elevation(
+      ((col / segments) * 2 - 1) * extent,
+      ((row / segments) * 2 - 1) * extent,
+    );
+  }
 // Match PlaneGeometry's exact diagonal and interpolation, including steep riverbanks.
 export function groundAt(x: number, z: number) {
   const scale = segments / (extent * 2),
@@ -218,15 +261,12 @@ export function groundAt(x: number, z: number) {
     iz = Math.floor(gz),
     u = gx - ix,
     v = gz - iz;
-  const x0 = ix / scale - extent,
-    z0 = iz / scale - extent,
-    x1 = (ix + 1) / scale - extent,
-    z1 = (iz + 1) / scale - extent;
-  const b = elevation(x1, z0),
-    c = elevation(x0, z1);
+  const start = iz * gridStride + ix;
+  const b = heightGrid[start + 1],
+    c = heightGrid[start + gridStride];
   return u + v <= 1
-    ? elevation(x0, z0) * (1 - u - v) + b * u + c * v
-    : elevation(x1, z1) * (u + v - 1) + b * (1 - v) + c * (1 - u);
+    ? heightGrid[start] * (1 - u - v) + b * u + c * v
+    : heightGrid[start + gridStride + 1] * (u + v - 1) + b * (1 - v) + c * (1 - u);
 }
 export function random(seed: number) {
   return () => {

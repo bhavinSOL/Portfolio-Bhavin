@@ -1,3 +1,5 @@
+import { groveViews } from './groveViews';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as T from 'three';
 import { extent, segments, groundAt, random } from '../config/expedition';
 import type { Quality } from '../store';
@@ -20,7 +22,7 @@ type Placement = {
 type Chunk = { x: number; z: number; items: Placement[] };
 const settings = { Low: [10, 52, 23], Medium: [14, 63, 30], High: [19, 74, 39], Ultra: [25, 80, 48] };
 const cellSize = 16;
-export function createScenery(source: T.Group, terrain: T.PlaneGeometry) {
+export function createScenery(source: T.Group, terrain: T.PlaneGeometry, atlas: T.Texture) {
   const group = new T.Group();
   group.name = 'Rainforest chunks';
   const models = new Map<string, Template>(),
@@ -30,6 +32,29 @@ export function createScenery(source: T.Group, terrain: T.PlaneGeometry) {
   source.traverse((o) => {
     if (o instanceof T.Mesh) templates.set(o.name, o);
   });
+  // At distance, use pre-rendered orthographic views of the same mesh.
+  // Both planes retain the source model's origin and vertical extent.
+  const leaves = new T.MeshLambertMaterial({ map: atlas, side: T.DoubleSide, alphaTest: 0.22 });
+  function distant(id: keyof typeof groveViews) {
+    const { r, h, base, slot, views } = groveViews[id];
+    const planes = [0, 1].map((side) => {
+      const index = slot + (side % views);
+      const plane = new T.PlaneGeometry(r * 2, h - base);
+      const uv = plane.attributes.uv;
+      for (let i = 0; i < uv.count; i++)
+        uv.setXY(
+          i,
+          ((index % 4) + 0.004 + uv.getX(i) * 0.992) / 4,
+          (3 - Math.floor(index / 4) + 0.004 + uv.getY(i) * 0.992) / 4,
+        );
+      plane.translate(0, (h + base) * 0.5, 0);
+      plane.rotateY((side * Math.PI) / 2);
+      return plane;
+    });
+    const geometry = mergeGeometries(planes);
+    planes.forEach((g) => g.dispose());
+    return new T.Mesh(geometry, leaves);
+  }
   function type(id: string, kind: Species, partNames: string[]) {
     const bounds = new T.Box3();
     const shapes = [0, 1].map((level) =>
@@ -41,6 +66,7 @@ export function createScenery(source: T.Group, terrain: T.PlaneGeometry) {
         return mesh;
       }),
     );
+    if (kind !== 'rock') shapes.push([distant(id as keyof typeof groveViews)]);
     models.set(id, { kind, bounds, shapes, batches: [], capacity: 0 });
   }
   for (const i of [1, 2])
@@ -140,7 +166,7 @@ export function createScenery(source: T.Group, terrain: T.PlaneGeometry) {
           if (material.alphaTest) material.alphaTest = level ? 0.24 : 0.37;
           if (material.map) material.map.anisotropy = 4;
           const m = new T.InstancedMesh(mesh.geometry, material, type.capacity);
-          m.name = name + (level ? ' distant' : ' close');
+          m.name = name + (level === 2 ? ' distant canopy' : level ? ' distant' : ' close');
           m.count = 0;
           m.frustumCulled = false;
           m.receiveShadow = true;
@@ -210,28 +236,55 @@ export function createScenery(source: T.Group, terrain: T.PlaneGeometry) {
         const range = template.kind === 'fern' ? small : template.kind === 'sapling' ? small + 15 : far;
         if (distance > range) continue;
         if (
-          distance > 12 &&
-          view.planes.some((p) => p.distanceToPoint(bounds.center) < -bounds.radius - 6)
+          distance > 3 &&
+          view.planes.some((p) => p.distanceToPoint(bounds.center) < -bounds.radius - 2.6)
         )
           continue;
         if (distance > 14 && hidden(eye, bounds)) continue;
         // A broad canopy can enclose the camera while the trunk is far away.
         // Use the root for detail selection and the sphere for visibility.
-        const threshold = template.kind === 'canopy' ? detail * 0.85 : detail;
+        // Use projected coverage, not just the distance to a large bounding sphere.
+        const scale =
+          template.kind === 'canopy'
+            ? 0.68
+            : template.kind === 'rock'
+              ? 0.76
+              : template.kind === 'fern'
+                ? 0.43
+                : 0.52;
+        const threshold = detail * scale;
         const rangeToRoot =
           template.kind === 'canopy'
             ? Math.hypot(eye.x - matrix.elements[12], eye.z - matrix.elements[14])
-            : distance;
-        item.near = rangeToRoot < threshold + (item.near ? 2 : 0);
-        for (const batch of template.batches[item.near ? 0 : 1]) {
-          batch.setMatrixAt(batch.count, matrix);
-          batch.setColorAt(batch.count++, tint);
+            : distance + bounds.radius * 0.65;
+        item.near = rangeToRoot < threshold + (item.near ? 0.85 : 0);
+        const beyond =
+          template.kind === 'canopy'
+            ? detail * 1.4
+            : template.kind === 'sapling'
+              ? detail * 1.07
+              : detail * 0.9;
+        const level = template.batches.length === 3 && rangeToRoot > beyond + 1 ? 2 : item.near ? 0 : 1;
+        for (const batch of template.batches[level]) {
+          const cache = batch.userData.visibleItems ?? (batch.userData.visibleItems = []);
+          if (cache[batch.count] !== item) {
+            batch.userData.dirty = true;
+            cache[batch.count] = item;
+            batch.setMatrixAt(batch.count, matrix);
+            batch.setColorAt(batch.count, tint);
+          }
+          batch.count++;
         }
       }
     }
     for (const batch of batches) {
       batch.visible = batch.count > 0;
-      if (batch.visible) {
+      if (batch.visible && batch.userData.dirty) {
+        batch.userData.dirty = false;
+        batch.instanceMatrix.clearUpdateRanges();
+        batch.instanceColor!.clearUpdateRanges();
+        batch.instanceMatrix.addUpdateRange(0, batch.count * 16);
+        batch.instanceColor!.addUpdateRange(0, batch.count * 3);
         batch.instanceMatrix.needsUpdate = true;
         batch.instanceColor!.needsUpdate = true;
       }

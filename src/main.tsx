@@ -9,7 +9,17 @@ import '@fontsource/barlow/latin-600.css';
 import { TrailMap } from './ui/TrailMap';
 import { useGame, resume, pause, openMap } from './store';
 import { activateAudio } from './game/audio';
-import { Atlas, Entry, Guide, Hud, Intro, Loading, PauseMenu, Settings } from './ui/Expedition';
+import {
+  Atlas,
+  ContactCard,
+  Entry,
+  Guide,
+  Hud,
+  Intro,
+  Loading,
+  PauseMenu,
+  Settings,
+} from './ui/Expedition';
 import './style.css';
 import { warmForest } from './game/assets';
 const loadWorld = () => import('./game/World');
@@ -96,7 +106,7 @@ function App() {
           pause();
           return;
         }
-        if (s.screen === 'entry' || s.screen === 'pause') {
+        if (s.screen === 'entry' || s.screen === 'contact' || s.screen === 'pause') {
           resume();
           return;
         }
@@ -143,6 +153,7 @@ function App() {
       {screen === 'play' && <Hud />}
       {screen === 'pause' && !panel && <PauseMenu />}
       {screen === 'entry' && <Entry />}
+      {screen === 'contact' && <ContactCard />}
       {(screen === 'map' || screen === 'victory') && <TrailMap />}
       {fallback && screen !== 'intro' && (
         <div hidden={screen !== 'atlas'}>{screen === 'atlas' && <Atlas />}</div>

@@ -1,4 +1,5 @@
 export const materialNames = [
+  'groves',
   'bark',
   'sandstone',
   'leaf',
@@ -14,7 +15,8 @@ export const materialNames = [
   'understory',
 ] as const;
 export const materialUrls = materialNames.map(
-  (name) => (name.startsWith('forest_') ? '/models/' : '/materials/') + name + '.webp',
+  (name) =>
+    (name.startsWith('forest_') || name === 'groves' ? '/models/' : '/materials/') + name + '.webp',
 );
 
 let warmed = false;

@@ -4,7 +4,6 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { boleGeometry, frondGeometry, plantForest } from './forest';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {
-  elevation,
   pathDistance,
   random,
   zones,
@@ -110,7 +109,7 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
     side: T.DoubleSide,
   });
   for (const [tile, name] of ['bracken', 'grass', 'ginger', 'ivy'].entries()) {
-    const plane = new T.PlaneGeometry(1, 1, 3, 2),
+    const plane = new T.PlaneGeometry(1, 1),
       uv = plane.attributes.uv;
     for (let i = 0; i < uv.count; i++)
       uv.setXY(
@@ -214,7 +213,7 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
   }
   const terrain = new T.PlaneGeometry(extent * 2, extent * 2, segments, segments);
   terrain.rotateX(-Math.PI / 2);
-  const scenery = createScenery(source, terrain);
+  const scenery = createScenery(source, terrain, images.groves);
   const pos = terrain.attributes.position,
     colors: number[] = [];
   const soil = new T.Color('#fff3d9'),
@@ -224,7 +223,7 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i),
       z = pos.getZ(i),
-      y = elevation(x, z);
+      y = groundAt(x, z);
     pos.setY(i, y);
     col.copy(soil).lerp(forest, T.MathUtils.smoothstep(pathDistance(x, z) + rng() * 0.8, 1.2, 4.6));
     if (Math.abs(x - riverX(z)) < riverWidth(z) + 0.5) col.lerp(bed, 0.7);
@@ -238,7 +237,7 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
     if (!name.endsWith('Diffuse')) t.colorSpace = T.NoColorSpace;
     return t;
   }
-  const earth = new T.Mesh(
+  const earth = new T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>(
     terrain,
     painted({
       map: groundTexture('forest_ground_04-Diffuse'),
@@ -253,33 +252,75 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
   );
   earth.name = 'Forest floor';
   earth.receiveShadow = true;
-  // Tile the draw indices, sharing one set of vertices with the collision surface.
-  // Every tile gets real bounds so the camera can reject most of the valley.
-  const tiles: T.Mesh[] = [];
-  const tileSize = 40;
+  // All heights stay resident. Share the immutable collision attributes but
+  // select render triangles with a separate contiguous index buffer.
+  earth.frustumCulled = false;
+  earth.material.side = T.DoubleSide;
+  earth.renderOrder = -3;
+  group.add(earth);
+  const floor = new T.BufferGeometry();
+  for (const [name, attribute] of Object.entries(terrain.attributes))
+    floor.setAttribute(name, attribute);
+  const original = terrain.index!.array;
+  const draw = new T.BufferAttribute(new Uint16Array(original.length), 1).setUsage(T.DynamicDrawUsage);
+  floor.setIndex(draw);
+  earth.geometry = floor;
+  const tileSize = 12,
+    tiles: { box: T.Box3; indices: Uint16Array }[] = [];
+  const point = new T.Vector3();
   for (let row = 0; row < segments; row += tileSize)
     for (let col = 0; col < segments; col += tileSize) {
-      const patch = new T.BufferGeometry(),
-        indices: number[] = [],
-        box = new T.Box3(),
-        point = new T.Vector3();
-      for (const [key, value] of Object.entries(terrain.attributes)) patch.setAttribute(key, value);
-      for (let j = row; j <= row + tileSize; j++)
-        for (let i = col; i <= col + tileSize; i++) {
-          const k = j * (segments + 1) + i;
-          box.expandByPoint(point.fromBufferAttribute(pos, k));
-          if (i < col + tileSize && j < row + tileSize)
-            indices.push(k, k + segments + 1, k + 1, k + segments + 1, k + segments + 2, k + 1);
-        }
-      patch.setIndex(indices);
-      patch.boundingBox = box;
-      patch.boundingSphere = box.getBoundingSphere(new T.Sphere());
-      const tile = new T.Mesh(patch, earth.material);
-      tile.name = earth.name;
-      tile.receiveShadow = true;
-      tiles.push(tile);
-      group.add(tile);
+      const box = new T.Box3(),
+        indices = new Uint16Array(tileSize * tileSize * 6);
+      for (let j = 0; j <= tileSize; j++) {
+        for (let i = 0; i <= tileSize; i++)
+          box.expandByPoint(point.fromBufferAttribute(pos, (row + j) * (segments + 1) + col + i));
+        const offset = ((row + j) * segments + col) * 6;
+        if (j < tileSize)
+          indices.set(original.subarray(offset, offset + 6 * tileSize), j * tileSize * 6);
+      }
+      tiles.push({ box, indices });
     }
+  const terrainEye = new T.Vector3(Infinity, 0, 0),
+    terrainAngle = new T.Quaternion();
+  const terrainView = new T.Frustum(),
+    terrainMatrix = new T.Matrix4();
+  let lastWidth = 0,
+    lastHorizon = 0;
+  function updateTerrain(camera: T.Camera, horizon: number) {
+    const eye = camera.position,
+      width = camera.projectionMatrix.elements[0];
+    if (
+      lastWidth === width &&
+      lastHorizon === horizon &&
+      terrainEye.distanceToSquared(eye) < 1 &&
+      terrainAngle.angleTo(camera.quaternion) < 0.07
+    )
+      return;
+    terrainEye.copy(eye);
+    terrainAngle.copy(camera.quaternion);
+    lastWidth = width;
+    lastHorizon = horizon;
+    camera.updateMatrixWorld();
+    terrainView.setFromProjectionMatrix(
+      terrainMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    const padding = 3 + horizon * 0.08;
+    for (const plane of terrainView.planes) plane.constant += padding;
+    let cursor = 0;
+    for (const { box, indices } of tiles) {
+      const d = box.distanceToPoint(eye);
+      // The footprint around the player, including all neighboring seams,
+      // never depends on frustum planes, occlusion or vegetation visibility.
+      if (d > 16 && (d > horizon + 4 || !terrainView.intersectsBox(box))) continue;
+      draw.array.set(indices, cursor);
+      cursor += indices.length;
+    }
+    floor.setDrawRange(0, cursor);
+    draw.clearUpdateRanges();
+    draw.addUpdateRange(0, cursor);
+    draw.needsUpdate = true;
+  }
   const ground = groundAt;
   const groves = plantForest(put, ground, trunks, scenery);
   // Bake broad canopy shade and root contact into the terrain for every tier.
@@ -490,6 +531,53 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
       put('crown', bx, ground(bx, bz) + 0.35, bz, 1.6, 0.8, 1.3, '#658055', side * 1.2);
     }
   }
+  // Layer plants around wet banks, shaded hollows and the backs of ruins.
+  // Keep the banks irregular, with sight lines at bridges and along trails.
+  const understoryRand = random(5786);
+  function patch(x: number, z: number, radius: number, count: number) {
+    for (let i = 0; i < count; i++) {
+      const a = i * 2.4 + understoryRand() * 0.8,
+        r = radius * Math.sqrt(understoryRand());
+      const px = x + Math.sin(a) * r,
+        pz = z + Math.cos(a) * r;
+      if (pathDistance(px, pz) < 1.78 || sites.some((v) => Math.hypot(px - v.x, pz - v.z) < 3.1))
+        continue;
+      if (Math.abs(px - riverX(pz)) < riverWidth(pz) + 0.24) continue;
+      const h = (1 - (0.45 * r) / radius) * (0.7 + understoryRand() * 1.9);
+      const n = understoryRand();
+      if (n < 0.06) scenery.sapling(px, pz, h * 1.55);
+      else if (n < 0.16) scenery.fern(px, pz, h * 0.44);
+      else
+        put(
+          n < 0.2 ? 'ginger' : n < 0.52 ? 'grass' : 'bracken',
+          px,
+          ground(px, pz) - 0.04,
+          pz,
+          h * 1.36,
+          h,
+          h * 1.12,
+          '#c0d7a1',
+          understoryRand() * 6.28,
+        );
+    }
+  }
+  for (const side of [-1, 1])
+    for (let z = -119; z <= 119; z += 3.4 + understoryRand() * 4.6) {
+      const x = riverX(z) + side * (riverWidth(z) + 1.35 + understoryRand() * 2);
+      patch(x, z, 4.1, 18);
+      if (pathDistance(x, z) > 4.5 && understoryRand() < 0.56)
+        scenery.sapling(x, z, 3.1 + understoryRand() * 3.5);
+    }
+  for (let i = 0; i < 560; i++)
+    patch(understoryRand() * 238 - 119, understoryRand() * 238 - 119, 4.7, 11);
+  for (const side of [-1, 1]) {
+    for (const z of [3, 7, 12]) patch(side * (3.6 + understoryRand() * 1.1), z, 2.4, 17);
+    for (const z of [-40, -32, -22, -12, 6, 48, 62, 77]) {
+      const x = riverX(z) + side * (riverWidth(z) + 6 + understoryRand() * 2);
+      if (pathDistance(x, z) > 4.8)
+        scenery.canopy(x, z, 9 + understoryRand() * 6, understoryRand() * 6.28);
+    }
+  }
   // Two trails cross the ravine on solid masonry spans.
   boulder(riverX(42), 0.5, 44.6, 4.3, 6.3, 3.2);
   for (const bz of [18.5, 30.5]) {
@@ -523,43 +611,109 @@ export function createEnvironment(images: Record<string, T.Texture>, source: T.G
       }
     }
   }
-  // Split repeated meshes spatially so the renderer can cull whole groves.
-  const trunkLod = new T.CylinderGeometry(0.66, 1, 1, 7, 2);
+  // Compact each material into one draw. Keep immutable placement data
+  // separate so visibility never depends on the previous frame's subset.
+  const trunkLod = new T.CylinderGeometry(0.66, 1, 1, 7, 1);
+  const groups: {
+    mesh: T.InstancedMesh;
+    transforms: Float32Array;
+    colors: Float32Array;
+    bounds: T.Sphere[];
+    small: boolean;
+    geo: T.BufferGeometry;
+  }[] = [];
   for (const [kind, b] of batches) {
-    const cells = new Map<string, typeof b.items>();
-    for (const item of b.items) {
-      const p = item.matrix.elements,
-        k = Math.floor(p[12] / 32) + ',' + Math.floor(p[14] / 32);
-      if (!cells.has(k)) cells.set(k, []);
-      cells.get(k)!.push(item);
-    }
-    for (const items of cells.values()) {
-      const mesh = new T.InstancedMesh(b.geo, b.mat, items.length);
-      mesh.name = kind;
-      if (kind === 'trunk') mesh.userData.lod = [b.geo, trunkLod];
-
-      mesh.userData.lowPlant = [
-        'bracken',
-        'grass',
-        'ginger',
-        'leaf',
-        'ground-fern',
-        'ground-banana',
-        'ground-sprig',
-      ].includes(kind);
-      mesh.userData.capacity = items.length;
-      items.forEach((v, i) => {
-        mesh.setMatrixAt(i, v.matrix);
-        mesh.setColorAt(i, v.color);
-      });
-      mesh.computeBoundingSphere();
-      mesh.receiveShadow = true;
-      mesh.castShadow = !b.detail && !mesh.userData.lowPlant;
-      group.add(mesh);
+    const items = b.items;
+    if (!items.length) continue;
+    const mesh = new T.InstancedMesh(b.geo, b.mat, items.length);
+    mesh.name = kind;
+    const small = [
+      'bracken',
+      'grass',
+      'ginger',
+      'leaf',
+      'ground-fern',
+      'ground-banana',
+      'ground-sprig',
+    ].includes(kind);
+    const bounds: T.Sphere[] = [];
+    b.geo.computeBoundingSphere();
+    items.forEach(({ matrix, color }, i) => {
+      mesh.setMatrixAt(i, matrix);
+      mesh.setColorAt(i, color);
+      bounds.push(b.geo.boundingSphere!.clone().applyMatrix4(matrix));
+    });
+    const transforms = mesh.instanceMatrix.array.slice() as Float32Array;
+    const colors = mesh.instanceColor!.array.slice() as Float32Array;
+    mesh.userData.placements = transforms;
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.castShadow = !b.detail && !small;
+    if (kind === 'trunk') mesh.userData.lod = [b.geo, trunkLod];
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
+    groups.push({ mesh, transforms, colors, bounds, small, geo: b.geo });
+    group.add(mesh);
+  }
+  const view = new T.Frustum(),
+    projection = new T.Matrix4();
+  const lastEye = new T.Vector3(Infinity, 0, 0),
+    lastTurn = new T.Quaternion();
+  let oldRange = 0,
+    oldAspect = 0;
+  function updateBatches(camera: T.Camera, horizon: number, near: number) {
+    if (
+      oldRange === horizon &&
+      oldAspect === camera.projectionMatrix.elements[0] &&
+      lastEye.distanceToSquared(camera.position) < 0.55 &&
+      lastTurn.angleTo(camera.quaternion) < 0.068
+    )
+      return;
+    oldAspect = camera.projectionMatrix.elements[0];
+    oldRange = horizon;
+    lastEye.copy(camera.position);
+    lastTurn.copy(camera.quaternion);
+    camera.updateMatrixWorld();
+    view.setFromProjectionMatrix(
+      projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    for (const { mesh, transforms, colors, bounds, small, geo } of groups) {
+      const limit = small ? near : horizon;
+      const out = mesh.instanceMatrix.array,
+        tints = mesh.instanceColor!.array;
+      if (mesh.name === 'trunk') mesh.geometry = horizon <= 52 ? trunkLod : geo;
+      let count = 0;
+      for (let i = 0; i < bounds.length; i++) {
+        const bound = bounds[i],
+          radius = bound.radius;
+        const d2 = bound.center.distanceToSquared(camera.position);
+        if (d2 > (limit + radius) ** 2) continue;
+        let rejected = false;
+        const pad = horizon > 52 && mesh.castShadow && d2 < 625 ? 17 : 1.15 + 0.07 * Math.sqrt(d2);
+        for (const plane of view.planes)
+          if (plane.distanceToPoint(bound.center) < -radius - pad) {
+            rejected = true;
+            break;
+          }
+        if (rejected) continue;
+        for (let j = 0; j < 16; j++) out[count * 16 + j] = transforms[i * 16 + j];
+        for (let j = 0; j < 3; j++) tints[count * 3 + j] = colors[i * 3 + j];
+        count++;
+      }
+      mesh.visible = count > 0;
+      mesh.count = count;
+      if (count) {
+        mesh.instanceMatrix.clearUpdateRanges();
+        mesh.instanceMatrix.addUpdateRange(0, count * 16);
+        mesh.instanceColor!.clearUpdateRanges();
+        mesh.instanceColor!.addUpdateRange(0, count * 3);
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.instanceColor!.needsUpdate = true;
+      }
     }
   }
   scenery.build();
   group.add(scenery.group);
   group.add(door);
-  return { group, terrain, boxes, trunks, door, scenery, tiles };
+  return { group, terrain, boxes, trunks, door, scenery, updateTerrain, updateBatches };
 }

@@ -1,16 +1,23 @@
+import { waterClips } from './swimming';
+import { indexRanges } from './humanDetail';
 import * as T from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-export function createExplorer(asset: Pick<GLTF, 'animations' | 'scene'>, pack: T.Group) {
+export function createExplorer(
+  asset: Pick<GLTF, 'animations' | 'scene'>,
+  pack: T.Group,
+  detail: ArrayBuffer,
+) {
   const root = new T.Group();
   root.name = 'Expedition leader';
   const model = clone(asset.scene);
   model.scale.setScalar(0.481);
+  const clips = [...asset.animations, ...waterClips(model)];
   model.rotation.y = Math.PI;
   root.add(model);
   const mixer = new T.AnimationMixer(model);
-  const actions = new Map(asset.animations.map((c) => [c.name, mixer.clipAction(c)]));
+  const actions = new Map(clips.map((c) => [c.name, mixer.clipAction(c)]));
   const skins: T.SkinnedMesh[] = [];
   model.traverse((part) => {
     if (!(part instanceof T.SkinnedMesh)) return;
@@ -45,6 +52,25 @@ export function createExplorer(asset: Pick<GLTF, 'animations' | 'scene'>, pack: 
   root.add(gear);
   root.updateMatrixWorld(true);
   model.getObjectByName('mixamorigSpine2')!.attach(gear);
+  const levels: { mesh: T.Mesh; high: T.BufferGeometry; medium: T.BufferGeometry }[] = [];
+  root.traverse((mesh) => {
+    if (!(mesh instanceof T.Mesh) || !mesh.geometry.index) return;
+    const high = mesh.geometry as T.BufferGeometry;
+    const range = indexRanges[high.index!.count + '_' + high.attributes.position.count];
+    if (!range) return;
+    const medium = new T.BufferGeometry();
+    for (const [name, attribute] of Object.entries(high.attributes))
+      medium.setAttribute(name, attribute);
+    medium.setIndex(new T.BufferAttribute(new Uint16Array(detail, range[0] * 2, range[1]), 1));
+    levels.push({ mesh, high, medium });
+  });
+  let close = true;
+  function setDetail(projectedHeight: number) {
+    const next = projectedHeight > (close ? 235 : 265);
+    if (close === next) return;
+    close = next;
+    for (const { mesh, high, medium } of levels) mesh.geometry = close ? high : medium;
+  }
   for (const phase of ['Launch', 'Land']) {
     const a = actions.get(phase)!;
     a.setLoop(T.LoopOnce, 1);
@@ -72,8 +98,20 @@ export function createExplorer(asset: Pick<GLTF, 'animations' | 'scene'>, pack: 
     mixer.update(0);
   }
   reset();
-  function animate(speed: number, grounded: boolean, launching: boolean, vertical: number, dt: number) {
-    if (launching) {
+  function animate(
+    speed: number,
+    grounded: boolean,
+    launching: boolean,
+    vertical: number,
+    dt: number,
+    swimming: boolean,
+    paddling: boolean,
+  ) {
+    if (swimming) {
+      landing = airborne = 0;
+      if (paddling) play('Swim', 0.28).timeScale = T.MathUtils.clamp(speed / 1.9, 0.86, 1.44);
+      else play('Tread', 0.31);
+    } else if (launching) {
       landing = 0;
       play('Launch', 0.06).timeScale = 2.4;
     } else if (!grounded && (Math.abs(vertical) > 0.9 || airborne > 0)) {
@@ -95,6 +133,7 @@ export function createExplorer(asset: Pick<GLTF, 'animations' | 'scene'>, pack: 
     mixer.update(dt);
   }
   function dispose() {
+    levels.forEach((level) => level.medium.dispose());
     gearMaterials.forEach((m) => m.dispose());
     mixer.stopAllAction();
     mixer.uncacheRoot(model);
@@ -103,5 +142,5 @@ export function createExplorer(asset: Pick<GLTF, 'animations' | 'scene'>, pack: 
       (mesh.material as T.Material).dispose();
     }
   }
-  return { root, animate, reset, dispose };
+  return { root, animate, reset, dispose, setDetail };
 }

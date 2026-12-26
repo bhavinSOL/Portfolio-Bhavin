@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useGame, openMap, resume } from '../store';
 import {
   chest,
+  contacts,
   treasure,
   zones,
   riverX,
@@ -64,7 +65,7 @@ export function TrailMap() {
   }, [screen]);
   const title = victory ? 'The Heart of the Sun' : hasMap ? 'The cartographer’s map' : 'Expedition map';
   const instructions = victory
-    ? 'Inside the sanctuary you found the Heart of the Sun, the gold sunstone that once guided the valley’s explorers. All six archives are yours. The expedition is complete.'
+    ? 'You found the sunstone and all six archives. Thanks for exploring my work.'
     : won
       ? 'All six archives, the map and the sunstone are in your journal. You can keep exploring the valley.'
       : hasMap
@@ -87,7 +88,19 @@ export function TrailMap() {
             The Lost World
           </div>
           <h2>{title}</h2>
-          <p>{instructions}</p>
+          <p>
+            {instructions}{' '}
+            {won && (
+              <a
+                className="reward-link"
+                target="_blank"
+                rel="noopener noreferrer"
+                href={contacts.linkedin.href}
+              >
+                Connect on LinkedIn ↗
+              </a>
+            )}
+          </p>
           <div className="map-index">
             {markers.map((z, i) => (
               <div key={z.id} className={visited(z.id) ? 'done' : goal === z ? 'current' : ''}>

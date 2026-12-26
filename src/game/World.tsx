@@ -86,11 +86,28 @@ function LandscapeColliders({ env }: { env: ReturnType<typeof createEnvironment>
   }, [env, world, rapier]);
   return null;
 }
+const detailPath = '/models/human-detail.bin';
+const binary = (loader: T.FileLoader) => {
+  loader.setResponseType('arraybuffer');
+};
+useLoader.preload(T.FileLoader, detailPath, binary);
 const bundles = ['/models/expedition-leader.glb', '/models/rainforest.glb', '/models/trekking.glb'];
 // Start all local assets together while the title screen is still up.
 useGLTF.preload(bundles, false, true);
 useLoader.preload(T.TextureLoader, materialUrls);
+// Subscribe after the follow camera so visibility never uses old coordinates.
+function Visibility({ env }: { env: ReturnType<typeof createEnvironment> }) {
+  const quality = useGame((s) => s.prefs.quality);
+  useFrame(({ camera }) => {
+    const horizon = quality === 'Low' ? 52 : quality === 'Medium' ? 65 : 80;
+    env.updateTerrain(camera, horizon);
+    env.updateBatches(camera, horizon, ranges[quality] + 10);
+    env.scenery.update(camera, quality);
+  });
+  return null;
+}
 function Scene() {
+  const detail = useLoader(T.FileLoader, detailPath, binary) as ArrayBuffer;
   const [leader, forest, pack] = useGLTF(bundles, false, true);
   const textures = useLoader(T.TextureLoader, materialUrls);
   const images = useMemo(
@@ -110,7 +127,6 @@ function Scene() {
     found = useGame((s) => s.found),
     session = useGame((s) => s.session);
   const timing = useRef({ time: 0, count: 0 }),
-    lastLod = useRef(-100),
     { gl, scene, camera, setDpr } = useThree();
   useEffect(() => {
     let cancelled = false;
@@ -172,36 +188,20 @@ function Scene() {
     },
     [env],
   );
-  useFrame(({ camera, clock }, dt) => {
-    const stamp = clock.elapsedTime;
-    env.scenery.update(camera, quality);
+  useFrame((_, dt) => {
     env.door.position.y = T.MathUtils.damp(
       env.door.position.y,
       found.includes('workshop') ? -3.6 : 0,
       2.6,
       Math.min(dt, 0.15),
     );
+    if (useGame.getState().screen !== 'play' || dt > 0.5) {
+      timing.current.time = 0;
+      timing.current.count = 0;
+      return;
+    }
     timing.current.time += dt;
     timing.current.count++;
-    if (stamp - lastLod.current > 0.24) {
-      lastLod.current = stamp;
-      const horizon = quality === 'Low' ? 52 : quality === 'Medium' ? 65 : 80;
-      for (const tile of env.tiles)
-        tile.visible = tile.geometry.boundingSphere!.distanceToPoint(camera.position) < horizon + 4;
-      env.group.children.forEach((m) => {
-        if (m instanceof T.InstancedMesh) {
-          const distance = m.boundingSphere!.center.distanceTo(camera.position);
-          const local = m.userData.lowPlant;
-          m.visible = distance < m.boundingSphere!.radius + (local ? ranges[quality] + 10 : horizon);
-          if (m.userData.lod)
-            m.geometry =
-              m.userData.lod[quality === 'Low' || distance > m.boundingSphere!.radius + 12 ? 1 : 0];
-          if (local) {
-            m.count = Math.ceil(m.userData.capacity * (quality === 'Low' ? 0.8 : 1));
-          }
-        }
-      });
-    }
     if (timing.current.time > 1.5) {
       const fps = Math.round(timing.current.count / timing.current.time);
       useGame.getState().set({ frames: fps });
@@ -244,7 +244,8 @@ function Scene() {
           position={[zones[1].x, groundAt(zones[1].x, zones[1].z) + 1.7, zones[1].z - 2.1]}
         />
       )}
-      <Player river={river} asset={leader} pack={pack.scene} />
+      <Player river={river} asset={leader} pack={pack.scene} detail={detail} />
+      <Visibility env={env} />
     </>
   );
 }

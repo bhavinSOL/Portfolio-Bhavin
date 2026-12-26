@@ -1,8 +1,26 @@
 import { create } from 'zustand';
-import { zones, spawn, type Point, type Zone, type Landmark } from './config/expedition';
+import {
+  contacts,
+  type Channel,
+  zones,
+  spawn,
+  type Point,
+  type Zone,
+  type Landmark,
+} from './config/expedition';
 export type Quality = 'Low' | 'Medium' | 'High' | 'Ultra';
 export type Screen =
-  'intro' | 'loading' | 'play' | 'pause' | 'reveal' | 'entry' | 'atlas' | 'map' | 'victory' | 'unseal';
+  | 'intro'
+  | 'loading'
+  | 'play'
+  | 'pause'
+  | 'reveal'
+  | 'entry'
+  | 'atlas'
+  | 'map'
+  | 'victory'
+  | 'unseal'
+  | 'contact';
 export type Panel = 'settings' | 'guide' | null;
 type Preferences = {
   quality: Quality;
@@ -44,7 +62,18 @@ const restored = Array.isArray(saved.found)
   : [];
 const hasMap = restored.length === zones.length && !!saved.hasMap;
 const won = hasMap && !!saved.won;
+// Open synchronously during the chest gesture, before the reveal timer
+// expires the browser's user activation. The victory screen also has a link.
+function openReward() {
+  try {
+    window.open(contacts.linkedin.href, '_blank', 'noopener,noreferrer');
+  } catch {
+    // Some embedded browsers disable window.open entirely.
+  }
+}
 type State = {
+  contact: Channel | null;
+  inspect: (channel: Channel) => void;
   hasMap: boolean;
   won: boolean;
   checkpoint: string;
@@ -72,6 +101,13 @@ type State = {
 };
 export const useGame = create<State>((set, get) => ({
   screen: 'intro',
+  contact: null,
+  inspect: (contact) => {
+    if (get().screen !== 'play') return;
+    input.reset();
+    set({ screen: 'contact', contact });
+    if (document.pointerLockElement) document.exitPointerLock();
+  },
   panel: null,
   prefs,
   found: restored,
@@ -85,7 +121,8 @@ export const useGame = create<State>((set, get) => ({
   daylight: 0,
   finishAtlas: () => {
     if (get().fallback && get().found.length === 6) {
-      const final = get().hasMap;
+      const final = get().hasMap,
+        firstWin = final && !get().won;
       set({
         hasMap: true,
         won: final,
@@ -93,12 +130,17 @@ export const useGame = create<State>((set, get) => ({
         checkpoint: final ? 'treasure' : 'chest',
       });
       save();
+      if (firstWin) openReward();
     }
   },
   interact: () => {
     const s = get(),
       target = s.target;
-    if (s.screen !== 'play' || !target) return;
+    if (s.screen !== 'play') return;
+    if (!target) {
+      if (s.contact) s.inspect(s.contact);
+      return;
+    }
     input.reset();
     if (target.form === 'chest' || target.form === 'treasure') {
       if (s.found.length !== zones.length || (target.form === 'treasure' && !s.hasMap)) return;
@@ -113,6 +155,7 @@ export const useGame = create<State>((set, get) => ({
       });
       save();
       if (document.pointerLockElement) document.exitPointerLock();
+      if (final && !s.won) openReward();
     } else s.discover(target);
   },
   near: null,
@@ -147,6 +190,7 @@ export const useGame = create<State>((set, get) => ({
       won: false,
       checkpoint: '',
       position: spawn,
+      contact: null,
       target: null,
       daylight: 0,
       near: null,
@@ -184,7 +228,7 @@ export function pause() {
 }
 export function resume() {
   const s = useGame.getState();
-  s.set({ panel: null, screen: s.fallback ? 'atlas' : 'play' });
+  s.set({ panel: null, contact: null, screen: s.fallback ? 'atlas' : 'play' });
   if (!s.fallback && s.prefs.lock) {
     const canvas = document.querySelector('canvas');
     try {
